@@ -1,15 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    
+    <!-- Outer Golden Ring (Diameter 56, perfectly centered at 54, 54 - Safe zone is 66dp diameter) -->
     <path
-        android:fillColor="#0D3B2E"
-        android:pathData="M0,0h108v108h-108z" />
+        android:strokeColor="#D4AF37"
+        android:strokeWidth="1.6"
+        android:pathData="M 54,26 A 28,28 0 1 0 54,82 A 28,28 0 1 0 54,26 Z" />
+
+    <!-- Inner Golden Subtle Ring -->
+    <path
+        android:strokeColor="#F5D77F"
+        android:strokeWidth="0.6"
+        android:strokeAlpha="0.7"
+        android:pathData="M 54,28.5 A 25.5,25.5 0 1 0 54,79.5 A 25.5,25.5 0 1 0 54,28.5 Z" />
+
+    <!-- Golden Mosque Dome (Central X=54, Top=36, Base=66) -->
+    <path
+        android:fillColor="#E6C35C"
+        android:pathData="M 44,66 C 44,52 49,46 54,36 C 59,46 64,52 64,66 Z" />
+
+    <!-- Left Minaret -->
     <path
         android:fillColor="#D4AF37"
-        android:pathData="M54,20 C64,20 74,26 79,35 C70,33 60,37 55,45 C50,53 52,64 58,71 C45,71 34,60 34,47 C34,32 43,20 54,20 Z" />
+        android:pathData="M 39,46 L 41.5,41 L 44,46 L 43.5,66 L 39.5,66 Z" />
+
+    <!-- Right Minaret -->
     <path
         android:fillColor="#D4AF37"
-        android:pathData="M66,38 L68,43 L73,43 L69,46 L71,51 L66,48 L62,51 L63,46 L60,43 L64,43 Z" />
+        android:pathData="M 64,46 L 66.5,41 L 69,46 L 68.5,66 L 64.5,66 Z" />
+
+    <!-- Crescent Finial on top of dome -->
+    <!-- Finial pole -->
+    <path
+        android:strokeColor="#F5D77F"
+        android:strokeWidth="0.9"
+        android:pathData="M 54,36 L 54,30.5" />
+    <!-- Crescent Moon (Centered around 54, 30) -->
+    <path
+        android:fillColor="#F5D77F"
+        android:pathData="M 53.5,28 C 55,28 56.5,29 56.8,30.5 C 55.6,30.2 54.3,30.8 53.8,32 C 53.3,33.2 53.8,34.5 54.9,35 C 53.4,34.8 52,33.5 52,31.5 C 52,29.5 52.6,28 53.5,28 Z" />
+
+    <!-- Dome Inner Arch Doorway -->
+    <path
+        android:fillColor="#0A261D"
+        android:pathData="M 48,66 C 48,56 50.5,52 54,49 C 57.5,52 60,56 60,66 Z" />
+
+    <!-- Seedling Sprout inside Arch (Green / Gold Growth - Ghiras) -->
+    <path
+        android:strokeColor="#81C784"
+        android:strokeWidth="1.1"
+        android:pathData="M 54,64 C 54,58 53.5,55 54,52" />
+    <!-- Left Leaf -->
+    <path
+        android:fillColor="#81C784"
+        android:pathData="M 54,56 C 50,55 49,52 52,51 C 53.5,52.5 54,54.5 54,56 Z" />
+    <!-- Right Leaf -->
+    <path
+        android:fillColor="#A5D6A7"
+        android:pathData="M 54,54 C 58,53 59,50 56,49 C 54.5,50.5 54,52.5 54,54 Z" />
+
+    <!-- Base Stand Ribbon -->
+    <path
+        android:fillColor="#D4AF37"
+        android:pathData="M 37,66 L 71,66 L 69,68.5 L 39,68.5 Z" />
+
 </vector>
