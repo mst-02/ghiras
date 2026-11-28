@@ -51,6 +51,11 @@ class QuranRepository(private val context: Context? = null) {
         emit(verses)
     }.flowOn(Dispatchers.IO)
 
+    fun getVersesForSurahSync(surahId: Int): List<Verse> {
+        val targetContext = context ?: appContext ?: return getSampleVersesForSurah(surahId)
+        return loadVersesFromAssets(targetContext, surahId)
+    }
+
     fun getVersesForPage(pageNumber: Int): List<PageVerseItem> {
         val targetContext = context ?: appContext ?: return emptyList()
         return loadVersesForPageFromAssets(targetContext, pageNumber)

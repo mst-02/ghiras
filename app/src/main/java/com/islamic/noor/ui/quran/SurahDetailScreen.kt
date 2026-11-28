@@ -1,5 +1,7 @@
 package com.islamic.noor.ui.quran
 
+import android.content.Context
+import android.media.MediaPlayer
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -38,10 +41,11 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,13 +64,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import com.islamic.noor.data.repository.QuranRepository
 import com.islamic.noor.data.repository.UserRepository
 import com.islamic.noor.domain.model.Reciter
+import com.islamic.noor.domain.model.Surah
 import com.islamic.noor.domain.model.Verse
 import com.islamic.noor.ui.theme.EmeraldDeep
 import com.islamic.noor.ui.theme.EmeraldLight
@@ -92,10 +100,90 @@ import com.islamic.noor.ui.theme.GoldChampagne
 import com.islamic.noor.ui.theme.GoldDark
 import com.islamic.noor.ui.theme.isDarkThemeActive
 import com.islamic.noor.ui.theme.titleColor
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-// Client's verified reciters without copyright issues
+// تحويل الأرقام إلى أرقام عربية مشرقية أصيلة
+fun toArabicDigits(number: Int): String {
+    val arabicDigits = arrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
+    return number.toString().map { arabicDigits[it - '0'] }.joinToString("")
+}
+
+/**
+ * مشغل صوتيات القرآن الكريم الفعلي
+ * يشغل سورة الفاتحة كاملاً بدون إنترنت (أوفلاين) بصوت الشيخ الحصري
+ * ويشغل بقية السور عبر سحابة EveryAyah المعتمدة ويدعم الانتقال التلقائي بين الآيات
+ */
+class QuranAudioPlayer(private val context: Context) {
+    private var mediaPlayer: MediaPlayer? = null
+    var onCompletion: (() -> Unit)? = null
+    var onError: ((String) -> Unit)? = null
+
+    fun playAyah(surahId: Int, ayahNumber: Int) {
+        stop()
+        try {
+            val mp = MediaPlayer()
+            mediaPlayer = mp
+            if (surahId == 1 && ayahNumber in 1..7) {
+                // تشغيل محلي بدون إنترنت من ملفات التطبيق لسورة الفاتحة
+                val fileName = String.format("audio/husary/001%03d.mp3", ayahNumber)
+                val afd = context.assets.openFd(fileName)
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+            } else {
+                // بث مباشر من شبكة تلاوات القرآن الكريم
+                val url = String.format("https://everyayah.com/data/Husary_128kbps/%03d%03d.mp3", surahId, ayahNumber)
+                mp.setDataSource(url)
+            }
+
+            mp.setOnPreparedListener {
+                try {
+                    it.start()
+                } catch (_: Exception) {}
+            }
+            mp.setOnCompletionListener {
+                onCompletion?.invoke()
+            }
+            mp.setOnErrorListener { _, what, extra ->
+                onError?.invoke("تعذر تشغيل الصوت (رمز: $what-$extra)")
+                true
+            }
+            mp.prepareAsync()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            onError?.invoke(e.localizedMessage ?: "خطأ في تشغيل الصوت")
+        }
+    }
+
+    fun pause() {
+        try {
+            if (mediaPlayer?.isPlaying == true) {
+                mediaPlayer?.pause()
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun resume() {
+        try {
+            mediaPlayer?.start()
+        } catch (_: Exception) {}
+    }
+
+    fun stop() {
+        try {
+            if (mediaPlayer != null) {
+                if (mediaPlayer?.isPlaying == true) {
+                    mediaPlayer?.stop()
+                }
+                mediaPlayer?.release()
+            }
+        } catch (_: Exception) {}
+        mediaPlayer = null
+    }
+}
+
+// قائمة القراء المعتمدين والمصرح بتلاواتهم وقفاً خيرياً
 val ClientApprovedReciters = listOf(
+    Reciter("sh_husary", "الشيخ محمود خليل الحصري", "المصحف المعلم المرتل (وقف خيري متاح)", isLocalSheikh = false),
     Reciter("sh_abdelhalim", "الشيخ عبد الحليم", "تلاوة خاشعة وندية", isLocalSheikh = true),
     Reciter("sh_rabie", "الشيخ ربيع", "قراءة متقنة ومجودة بأحكام التجويد", isLocalSheikh = true),
     Reciter("sh_fawzy", "الشيخ فوزي", "صوت عذب ومؤثر من القلب", isLocalSheikh = true),
@@ -112,74 +200,123 @@ fun SurahDetailScreen(
     userRepository: UserRepository = remember { UserRepository.instance }
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val allSurahs = QuranRepository.SURAH_LIST
+
     var currentSurahId by remember(surahId) { mutableIntStateOf(surahId) }
-    val surah = remember(currentSurahId) {
-        QuranRepository.SURAH_LIST.firstOrNull { it.id == currentSurahId }
+    val currentSurah = remember(currentSurahId) {
+        allSurahs.firstOrNull { it.id == currentSurahId } ?: allSurahs[0]
     }
-    val verses by repository.getVersesForSurah(currentSurahId).collectAsState(initial = emptyList())
     val userProfile by userRepository.userProfile.collectAsState()
 
-    // Selection & Bookmark State (كما طلب المستخدم: نقرة تحدد، نقرة تلغي، حفظ يثبت موضع الحفظ)
-    var selectedVerseNum by remember { mutableStateOf<Int?>(null) }
-
-    // Reciters State
-    var selectedReciter by remember { mutableStateOf(ClientApprovedReciters[0]) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var showRecitersDialog by remember { mutableStateOf(false) }
-
-    // Automatic Ayah-by-Ayah Audio Playback
-    LaunchedEffect(isPlaying, selectedVerseNum) {
-        if (isPlaying && selectedVerseNum != null) {
-            // Play this specific selected verse, then stop automatically
-            val vLength = verses.firstOrNull { it.verseNumber == selectedVerseNum }?.textUthmani?.length ?: 30
-            val playDurationSeconds = (vLength / 12).coerceIn(4, 15)
-            delay(playDurationSeconds * 1000L)
-            isPlaying = false
-        }
-    }
-
-    // Auto-save reading progress every 20 ayahs so progress is never lost
-    LaunchedEffect(selectedVerseNum) {
-        val sNum = selectedVerseNum
-        if (sNum != null && sNum % 20 == 0) {
-            userRepository.saveBookmark(currentSurahId, surah?.nameArabic ?: "", sNum)
-        }
-    }
-
-    // Reading Display Mode: 0 = آيات وتفسير, 1 = قراءة متصلة (مصحف)
-    var displayModeIndex by remember { mutableIntStateOf(0) }
-    // Scroll Mode: 0 = التمرير الرأسي (سكرول), 1 = تقليب الصفحات (يمين وشمال)
+    // نمط العرض: 0 = آيات وتفسير، 1 = قراءة متصلة (مصحف)
+    var displayModeIndex by remember { mutableIntStateOf(1) }
+    // طريقة التصفح: 0 = التمرير الرأسي للقرآن كاملاً، 1 = تقليب صفحات المصحف الشريف 604
     var scrollModeIndex by remember { mutableIntStateOf(0) }
 
     var fontSize by remember { mutableFloatStateOf(24f) }
     var lineSpacingMultiplier by remember { mutableFloatStateOf(1.8f) }
-    var showDisplayControls by remember { mutableStateOf(true) }
+    var showDisplayControls by remember { mutableStateOf(false) }
 
     val bgColor = MaterialTheme.colorScheme.background
     val textColor = MaterialTheme.colorScheme.onBackground
 
-    fun onVerseTapped(vNum: Int) {
-        // Toggle: Single click selects, clicking again deselects
-        if (selectedVerseNum == vNum) {
-            selectedVerseNum = null
-        } else {
-            selectedVerseNum = vNum
+    // حالة تحديد الآية وموضع الحفظ
+    var selectedVerseNum by remember { mutableStateOf<Int?>(null) }
+
+    // مشغل الصوت للشيخ الحصري آية بآية
+    val audioPlayer = remember { QuranAudioPlayer(context) }
+    var selectedReciter by remember { mutableStateOf(ClientApprovedReciters[0]) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var currentPlayingVerse by remember { mutableStateOf<Int?>(null) }
+    var showRecitersDialog by remember { mutableStateOf(false) }
+
+    // إعداد مستمع انتهاء تلاوة الآية للانتقال للآية التالية تلقائياً
+    DisposableEffect(Unit) {
+        audioPlayer.onCompletion = {
+            val next = (currentPlayingVerse ?: 1) + 1
+            val maxAyahs = currentSurah.versesCount
+            if (next <= maxAyahs) {
+                currentPlayingVerse = next
+                selectedVerseNum = next
+                audioPlayer.playAyah(currentSurahId, next)
+            } else {
+                if (currentSurahId < 114) {
+                    currentSurahId++
+                    currentPlayingVerse = 1
+                    selectedVerseNum = 1
+                    audioPlayer.playAyah(currentSurahId, 1)
+                } else {
+                    isPlaying = false
+                    currentPlayingVerse = null
+                }
+            }
+        }
+        audioPlayer.onError = { msg ->
+            isPlaying = false
+            currentPlayingVerse = null
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+        onDispose {
+            audioPlayer.stop()
         }
     }
 
-    fun onSaveBookmark(vNum: Int) {
-        userRepository.saveBookmark(currentSurahId, surah?.nameArabic ?: "", vNum)
-        Toast.makeText(context, "تم حفظ موضع القراءة: الآية $vNum بنجاح ✨", Toast.LENGTH_SHORT).show()
+    // تشغيل / إيقاف التلاوة
+    fun togglePlayPause() {
+        if (isPlaying) {
+            audioPlayer.pause()
+            isPlaying = false
+        } else {
+            val startAyah = selectedVerseNum ?: currentPlayingVerse ?: 1
+            currentPlayingVerse = startAyah
+            selectedVerseNum = startAyah
+            isPlaying = true
+            audioPlayer.playAyah(currentSurahId, startAyah)
+            Toast.makeText(
+                context,
+                "جاري تلاوة الآية ${toArabicDigits(startAyah)} بصوت ${selectedReciter.name}...",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
+
+    fun onVerseTapped(vNum: Int, surahForVerse: Int = currentSurahId) {
+        currentSurahId = surahForVerse
+        if (isPlaying) {
+            currentPlayingVerse = vNum
+            selectedVerseNum = vNum
+            audioPlayer.playAyah(surahForVerse, vNum)
+        } else {
+            selectedVerseNum = if (selectedVerseNum == vNum) null else vNum
+        }
+    }
+
+    fun onSaveBookmark(vNum: Int, surahForVerse: Int = currentSurahId) {
+        val s = allSurahs.firstOrNull { it.id == surahForVerse } ?: currentSurah
+        userRepository.saveBookmark(s.id, s.nameArabic, vNum)
+        Toast.makeText(context, "تم حفظ موضع القراءة: سورة ${s.nameArabic}، الآية ${toArabicDigits(vNum)} ✨", Toast.LENGTH_SHORT).show()
+    }
+
+    // Scroll state for continuous vertical reading of all 114 Surahs
+    val verticalListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (surahId - 1).coerceIn(0, 113)
+    )
+
+    // Dynamic Surah detection as user scrolls vertically
+    val visibleSurahIndex by remember {
+        derivedStateOf { verticalListState.firstVisibleItemIndex.coerceIn(0, 113) }
+    }
+    val currentViewingSurah = if (scrollModeIndex == 0) allSurahs[visibleSurahIndex] else currentSurah
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(bgColor)
-                .padding(bottom = 74.dp)
+                .padding(bottom = 76.dp)
         ) {
-            // Top App Bar
+            // الشريط العلوي الفاخر
             TopAppBar(
                 title = {
                     Column {
@@ -190,28 +327,22 @@ fun SurahDetailScreen(
                             fontSize = 17.sp
                         )
                         Text(
-                            text = "سورة ${surah?.nameArabic ?: ""} • ${surah?.revelationType ?: ""} • ${surah?.versesCount ?: 0} آيات • ص ${surah?.pageNumber ?: 1}",
+                            text = "سورة ${currentViewingSurah.nameArabic} • ${currentViewingSurah.revelationType} • ${currentViewingSurah.versesCount} آيات • ص ${currentViewingSurah.pageNumber}",
                             style = MaterialTheme.typography.labelSmall,
                             color = GoldChampagne
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.15f),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "رجوع",
-                                    tint = GoldChampagne,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                    IconButton(onClick = {
+                        audioPlayer.stop()
+                        onBack()
+                    }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "رجوع",
+                            tint = Color.White
+                        )
                     }
                 },
                 actions = {
@@ -226,11 +357,13 @@ fun SurahDetailScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = EmeraldDeep)
             )
 
-            // Reading Options Panel
+            // لوحة خيارات القراءة والعرض المتقدمة
             AnimatedVisibility(visible = showDisplayControls) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 6.dp,
+                Card(
+                    shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                    border = BorderStroke(1.dp, GoldChampagne.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -239,7 +372,6 @@ fun SurahDetailScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // هيدر البانل مع زر الإغلاق X
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -258,7 +390,7 @@ fun SurahDetailScreen(
                             }
                         }
 
-                        // نمط القراءة: آيات وتفسير vs قراءة متصلة (مصحف)
+                        // نمط القراءة
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -267,40 +399,40 @@ fun SurahDetailScreen(
                             Text("نمط القراءة:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ModeChoiceChip(
-                                    label = "آيات وتفسير",
-                                    isSelected = displayModeIndex == 0,
-                                    onClick = { displayModeIndex = 0 }
-                                )
-                                ModeChoiceChip(
                                     label = "قراءة متصلة (مصحف)",
                                     isSelected = displayModeIndex == 1,
                                     onClick = { displayModeIndex = 1 }
                                 )
+                                ModeChoiceChip(
+                                    label = "آيات وتفسير",
+                                    isSelected = displayModeIndex == 0,
+                                    onClick = { displayModeIndex = 0 }
+                                )
                             }
                         }
 
-                        // طريقة التمرير: التمرير لأعلى (سكرول) vs تقليب الصفحات
+                        // طريقة التصفح (رأسي كامل vs تقليب صفحات)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("طريقة التمرير:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("طريقة التصفح:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ModeChoiceChip(
-                                    label = "تمرير رأسي",
+                                    label = "تمرير رأسي (كامل)",
                                     isSelected = scrollModeIndex == 0,
                                     onClick = { scrollModeIndex = 0 }
                                 )
                                 ModeChoiceChip(
-                                    label = "تقليب الصفحات",
+                                    label = "تقليب الصفحات (3D)",
                                     isSelected = scrollModeIndex == 1,
                                     onClick = { scrollModeIndex = 1 }
                                 )
                             }
                         }
 
-                        // حجم الخط وتباعد الأسطر
+                        // حجم الخط
                         Column {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -324,16 +456,18 @@ fun SurahDetailScreen(
                 }
             }
 
-            // Main Content Area
+            // منطقة العرض الرئيسية
             if (scrollModeIndex == 1) {
-                // تقليب الصفحات يمين وشمال بنمط المصحف الشريف وثلاثي الأبعاد (3D Page Flip عبر 604 صفحات)
-                val initialPage = remember(surah) { ((surah?.pageNumber ?: 1) - 1).coerceIn(0, 603) }
+                // ==========================================
+                // 1. تقليب الصفحات 3D عبر 604 صفحات كاملة
+                // ==========================================
+                val initialPage = remember(currentSurah) { ((currentSurah.pageNumber) - 1).coerceIn(0, 603) }
                 val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 604 })
 
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -349,14 +483,12 @@ fun SurahDetailScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "صفحة ${pagerState.currentPage + 1} من 604",
+                            text = "صفحة ${toArabicDigits(pagerState.currentPage + 1)} من ٦٠٤",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(2.dp))
 
                     HorizontalPager(
                         state = pagerState,
@@ -370,24 +502,19 @@ fun SurahDetailScreen(
                             repository.getVersesForPage(currPageNum)
                         }
 
-                        // تحويل آيات الصفحة لنموذج العرض
                         val pageVerses = remember(rawPageVerses) {
-                            if (rawPageVerses.isNotEmpty()) {
-                                rawPageVerses.map { pv ->
-                                    Verse(
-                                        id = pv.verseNumber,
-                                        verseNumber = pv.verseNumber,
-                                        textUthmani = pv.textUthmani,
-                                        tafseerShort = "بيان وتدبر الآية الكريمة في الصفحة $currPageNum.",
-                                        page = currPageNum
-                                    )
-                                }
-                            } else {
-                                verses.filter { it.page == currPageNum }
+                            rawPageVerses.map { pv ->
+                                Verse(
+                                    id = pv.verseNumber,
+                                    verseNumber = pv.verseNumber,
+                                    textUthmani = pv.textUthmani,
+                                    tafseerShort = "بيان وتدبر الآية الكريمة في الصفحة $currPageNum.",
+                                    page = currPageNum
+                                )
                             }
                         }
 
-                        val firstSurahName = rawPageVerses.firstOrNull()?.surahArabic ?: surah?.nameArabic ?: ""
+                        val firstSurahName = rawPageVerses.firstOrNull()?.surahArabic ?: currentSurah.nameArabic
 
                         Box(
                             modifier = Modifier
@@ -404,11 +531,12 @@ fun SurahDetailScreen(
                                 }
                                 .padding(horizontal = 2.dp, vertical = 2.dp)
                         ) {
+                            // إطار الصفحة الزخرفي المطابق لمصحف المدينة
                             Card(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                                border = BorderStroke(1.2.dp, GoldChampagne.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.5.dp, GoldChampagne.copy(alpha = 0.55f)),
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 Column(
@@ -433,7 +561,7 @@ fun SurahDetailScreen(
                                             color = GoldDark
                                         )
                                         Text(
-                                            text = "صفحة $currPageNum",
+                                            text = "صفحة ${toArabicDigits(currPageNum)}",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = GoldDark
@@ -455,29 +583,30 @@ fun SurahDetailScreen(
                                     }
 
                                     if (displayModeIndex == 1) {
-                                        // قراءة متصلة بدون مسافات فارغة
                                         ContinuousMushafFlow(
                                             verses = pageVerses,
                                             bookmarkedVerseNumber = if (userProfile.lastReadSurahId == currentSurahId) userProfile.lastReadVerseNumber else null,
                                             selectedVerseNumber = selectedVerseNum,
+                                            playingVerseNumber = currentPlayingVerse,
                                             fontSize = fontSize,
                                             lineSpacingMultiplier = lineSpacingMultiplier,
                                             textColor = textColor,
-                                            onVerseClick = { onVerseTapped(it) }
+                                            onVerseClick = { onVerseTapped(it, rawPageVerses.firstOrNull()?.surahId ?: currentSurahId) }
                                         )
                                     } else {
-                                        // نمط الآيات والتفسير داخل الصفحة
                                         for (verse in pageVerses) {
                                             val isBookmarked = userProfile.lastReadSurahId == currentSurahId && userProfile.lastReadVerseNumber == verse.verseNumber
                                             val isSelected = selectedVerseNum == verse.verseNumber
+                                            val isItemPlaying = currentPlayingVerse == verse.verseNumber
                                             VerseCardItem(
                                                 verse = verse,
                                                 isBookmarked = isBookmarked,
                                                 isSelected = isSelected,
+                                                isPlaying = isItemPlaying,
                                                 fontSize = fontSize,
                                                 lineSpacingMultiplier = lineSpacingMultiplier,
                                                 textColor = textColor,
-                                                onVerseClick = { onVerseTapped(verse.verseNumber) }
+                                                onVerseClick = { onVerseTapped(verse.verseNumber, rawPageVerses.firstOrNull()?.surahId ?: currentSurahId) }
                                             )
                                             Spacer(modifier = Modifier.height(6.dp))
                                         }
@@ -485,10 +614,10 @@ fun SurahDetailScreen(
 
                                     Spacer(modifier = Modifier.height(14.dp))
 
-                                    // رقم الصفحة في المنتصف تماماً أسفل الصفحة كما بالمصحف الشريف
+                                    // رقم الصفحة بالمنتصف
                                     Text(
-                                        text = "— $currPageNum —",
-                                        fontSize = 12.sp,
+                                        text = "— ${toArabicDigits(currPageNum)} —",
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = GoldDark
                                     )
@@ -499,129 +628,77 @@ fun SurahDetailScreen(
                     }
                 }
             } else {
-                // التمرير الرأسي (شريط متصل لكل السور كما طلب المستخدم)
+                // ==========================================
+                // 2. التمرير الرأسي للقرآن كاملاً (114 سورة ورا بعضها)
+                // ==========================================
                 LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    state = verticalListState,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // الانتقال للسورة السابقة إن وجدت
-                    if (currentSurahId > 1) {
-                        val prevSurah = QuranRepository.SURAH_LIST.firstOrNull { it.id == currentSurahId - 1 }
-                        if (prevSurah != null) {
-                            item(key = "prev_surah_${prevSurah.id}") {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                    border = BorderStroke(1.dp, GoldChampagne.copy(alpha = 0.3f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            currentSurahId--
-                                            selectedVerseNum = null
-                                            isPlaying = false
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "↑ السورة السابقة: سورة ${prevSurah.nameArabic}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = GoldDark
-                                        )
-                                        Text("الانتقال ←", fontSize = 11.sp, color = GoldChampagne, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
+                    items(allSurahs, key = { it.id }) { s ->
+                        val sVerses = remember(s.id) {
+                            repository.getVersesForSurahSync(s.id)
                         }
-                    }
 
-                    if (currentSurahId != 9 && currentSurahId != 1) {
-                        item(key = "basmalah_$currentSurahId") {
-                            BasmalahBanner()
-                        }
-                    }
-
-                    if (displayModeIndex == 1) {
-                        // نمط المصحف المتصل: نص قرآني متصل بدون تفريغ أسطر
-                        item(key = "continuous_mushaf_$currentSurahId") {
-                            Card(
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                border = BorderStroke(1.dp, GoldChampagne.copy(alpha = 0.25f)),
-                                modifier = Modifier.fillMaxWidth()
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            border = BorderStroke(1.dp, GoldChampagne.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
                             ) {
-                                Column(modifier = Modifier.padding(18.dp)) {
+                                // إطار زخرفي فاخر لبداية السورة
+                                LuxurySurahHeader(
+                                    surahName = s.nameArabic,
+                                    revelationType = s.revelationType,
+                                    versesCount = s.versesCount,
+                                    pageNumber = s.pageNumber
+                                )
+
+                                if (s.id != 9 && s.id != 1) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    BasmalahBanner()
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                } else {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                }
+
+                                if (displayModeIndex == 1) {
                                     ContinuousMushafFlow(
-                                        verses = verses,
-                                        bookmarkedVerseNumber = if (userProfile.lastReadSurahId == currentSurahId) userProfile.lastReadVerseNumber else null,
-                                        selectedVerseNumber = selectedVerseNum,
+                                        verses = sVerses,
+                                        bookmarkedVerseNumber = if (userProfile.lastReadSurahId == s.id) userProfile.lastReadVerseNumber else null,
+                                        selectedVerseNumber = if (currentSurahId == s.id) selectedVerseNum else null,
+                                        playingVerseNumber = if (currentSurahId == s.id && isPlaying) currentPlayingVerse else null,
                                         fontSize = fontSize,
                                         lineSpacingMultiplier = lineSpacingMultiplier,
                                         textColor = textColor,
-                                        onVerseClick = { onVerseTapped(it) }
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        // نمط الآيات والتفسير
-                        items(verses, key = { it.verseNumber }) { verse ->
-                            val isBookmarked = userProfile.lastReadSurahId == currentSurahId && userProfile.lastReadVerseNumber == verse.verseNumber
-                            val isSelected = selectedVerseNum == verse.verseNumber
-                            VerseCardItem(
-                                verse = verse,
-                                isBookmarked = isBookmarked,
-                                isSelected = isSelected,
-                                fontSize = fontSize,
-                                lineSpacingMultiplier = lineSpacingMultiplier,
-                                textColor = textColor,
-                                onVerseClick = { onVerseTapped(verse.verseNumber) }
-                            )
-                        }
-                    }
-
-                    // الانتقال للسورة التالية في نفس الشريط المتصل
-                    if (currentSurahId < 114) {
-                        val nextSurah = QuranRepository.SURAH_LIST.firstOrNull { it.id == currentSurahId + 1 }
-                        if (nextSurah != null) {
-                            item(key = "next_surah_${nextSurah.id}") {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = EmeraldDeep,
-                                    border = BorderStroke(1.2.dp, GoldBright),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            currentSurahId++
-                                            selectedVerseNum = null
-                                            isPlaying = false
+                                        onVerseClick = { vNum ->
+                                            onVerseTapped(vNum, s.id)
                                         }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "↓ السورة التالية: سورة ${nextSurah.nameArabic}",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                    )
+                                } else {
+                                    for (verse in sVerses) {
+                                        val isBookmarked = userProfile.lastReadSurahId == s.id && userProfile.lastReadVerseNumber == verse.verseNumber
+                                        val isSelected = currentSurahId == s.id && selectedVerseNum == verse.verseNumber
+                                        val isItemPlaying = currentSurahId == s.id && currentPlayingVerse == verse.verseNumber
+                                        VerseCardItem(
+                                            verse = verse,
+                                            isBookmarked = isBookmarked,
+                                            isSelected = isSelected,
+                                            isPlaying = isItemPlaying,
+                                            fontSize = fontSize,
+                                            lineSpacingMultiplier = lineSpacingMultiplier,
+                                            textColor = textColor,
+                                            onVerseClick = { onVerseTapped(verse.verseNumber, s.id) }
                                         )
-                                        Text("متابعة القراءة ←", fontSize = 12.sp, color = GoldBright, fontWeight = FontWeight.Bold)
+                                        Spacer(modifier = Modifier.height(6.dp))
                                     }
                                 }
                             }
@@ -631,14 +708,16 @@ fun SurahDetailScreen(
             }
         }
 
-        // Floating Action Bar when a verse is selected (تحديد الآية مع خيار حفظ الموضع)
+        // ==========================================
+        // الشريط العائم عند تحديد آية معينة
+        // ==========================================
         AnimatedVisibility(
             visible = selectedVerseNum != null,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 82.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = 84.dp, start = 14.dp, end = 14.dp)
         ) {
             val vNum = selectedVerseNum ?: 1
             val isCurrentSaved = userProfile.lastReadSurahId == currentSurahId && userProfile.lastReadVerseNumber == vNum
@@ -664,17 +743,17 @@ fun SurahDetailScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "$vNum",
+                                    text = toArabicDigits(vNum),
                                     color = if (isCurrentSaved) Color.Black else EmeraldDeep,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    fontSize = 13.sp
                                 )
                             }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "الآية $vNum محددة",
+                                text = "الآية ${toArabicDigits(vNum)} محددة",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
                                 color = titleColor()
@@ -691,6 +770,25 @@ fun SurahDetailScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        // زر الاستماع المباشر للآية
+                        Button(
+                            onClick = {
+                                currentPlayingVerse = vNum
+                                isPlaying = true
+                                audioPlayer.playAyah(currentSurahId, vNum)
+                                Toast.makeText(context, "جاري تلاوة الآية ${toArabicDigits(vNum)} بصوت الشيخ الحصري...", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldDeep),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GoldBright, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("استماع", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
                         // زر حفظ موضع الحفظ
                         Button(
                             onClick = { onSaveBookmark(vNum) },
@@ -700,7 +798,7 @@ fun SurahDetailScreen(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(Icons.Default.Bookmark, contentDescription = null, tint = EmeraldDeep, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Bookmark, contentDescription = null, tint = EmeraldDeep, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (isCurrentSaved) "الموضع محفوظ" else "حفظ الموضع",
@@ -712,23 +810,21 @@ fun SurahDetailScreen(
 
                         Spacer(modifier = Modifier.width(6.dp))
 
-                        // زر إلغاء التحديد
+                        // إلغاء التحديد
                         IconButton(
                             onClick = { selectedVerseNum = null },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "إلغاء التحديد",
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                            )
+                            Icon(Icons.Default.Close, contentDescription = "إلغاء التحديد", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                         }
                     }
                 }
             }
         }
 
-        // Bottom Audio Bar (تشغيل تلاوة الآية المحددة أو السورة كاملة بصوت الشيخ)
+        // ==========================================
+        // الشريط السفلي لتشغيل الصوت الفعلي (الشيخ الحصري آية بآية)
+        // ==========================================
         Card(
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
             colors = CardDefaults.cardColors(containerColor = EmeraldDeep),
@@ -740,28 +836,32 @@ fun SurahDetailScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Play / Pause Button
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // زر التراجع للآية السابقة
+                    IconButton(
+                        onClick = {
+                            val prev = ((currentPlayingVerse ?: selectedVerseNum ?: 1) - 1).coerceAtLeast(1)
+                            currentPlayingVerse = prev
+                            selectedVerseNum = prev
+                            if (isPlaying) audioPlayer.playAyah(currentSurahId, prev)
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "الآية السابقة", tint = GoldChampagne, modifier = Modifier.size(20.dp))
+                    }
+
+                    // زر تشغيل / إيقاف التلاوة
                     Surface(
                         shape = CircleShape,
                         color = GoldChampagne,
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .clickable {
-                                isPlaying = !isPlaying
-                                if (isPlaying) {
-                                    if (selectedVerseNum != null) {
-                                        Toast.makeText(context, "جاري تلاوة الآية ${selectedVerseNum} بصوت ${selectedReciter.name}...", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, "جاري تلاوة سورة ${surah?.nameArabic} بصوت ${selectedReciter.name}...", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
+                            .clickable { togglePlayPause() }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -773,14 +873,28 @@ fun SurahDetailScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    // زر الانتقال للآية التالية
+                    IconButton(
+                        onClick = {
+                            val maxAyahs = currentSurah.versesCount
+                            val next = ((currentPlayingVerse ?: selectedVerseNum ?: 1) + 1).coerceAtMost(maxAyahs)
+                            currentPlayingVerse = next
+                            selectedVerseNum = next
+                            if (isPlaying) audioPlayer.playAyah(currentSurahId, next)
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "الآية التالية", tint = GoldChampagne, modifier = Modifier.size(20.dp))
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
 
                     Column {
                         Text(
                             text = if (isPlaying) {
-                                if (selectedVerseNum != null) "تلاوة الآية $selectedVerseNum" else "تلاوة مستمرة"
+                                if (currentPlayingVerse != null) "تلاوة الآية ${toArabicDigits(currentPlayingVerse!!)}" else "تلاوة مستمرة"
                             } else {
-                                if (selectedVerseNum != null) "استماع للآية $selectedVerseNum" else "تلاوة صوتية"
+                                if (selectedVerseNum != null) "استماع للآية ${toArabicDigits(selectedVerseNum!!)}" else "تلاوة صوتية"
                             },
                             fontSize = 11.sp,
                             color = GoldChampagne,
@@ -795,7 +909,7 @@ fun SurahDetailScreen(
                     }
                 }
 
-                // Choose Reciter Button
+                // اختيار القارئ
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = Color.White.copy(alpha = 0.15f),
@@ -826,7 +940,7 @@ fun SurahDetailScreen(
         }
     }
 
-    // Reciters Selection Dialog (Client approved 4 Shuyookh)
+    // نافذة اختيار القراء المعتمدين
     if (showRecitersDialog) {
         AlertDialog(
             onDismissRequest = { showRecitersDialog = false },
@@ -880,7 +994,7 @@ fun SurahDetailScreen(
                                     color = GoldChampagne.copy(alpha = 0.2f)
                                 ) {
                                     Text(
-                                        text = "قارئ معتمد",
+                                        text = "وقف خيري متاح",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = GoldDark,
@@ -902,28 +1016,38 @@ fun SurahDetailScreen(
 }
 
 /**
- * نص قرآني متصل بدون تفريغ أسطر (نفس سطر القراءة كالمصحف الشريف)
- * مع تمييز الآية المحددة وموضع الحفظ بدون كسر الأسطر
+ * نص قرآني متصل بدون تفريغ أسطر كالمصحف الشريف
+ * مع تمييز الآية المحددة، وموضع الحفظ، والآية التي يقرأها الشيخ حالياً (مباشرة بالصوت)
  */
 @Composable
 fun ContinuousMushafFlow(
     verses: List<Verse>,
     bookmarkedVerseNumber: Int?,
     selectedVerseNumber: Int?,
+    playingVerseNumber: Int? = null,
     fontSize: Float,
     lineSpacingMultiplier: Float,
     textColor: Color,
     onVerseClick: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val annotatedString = remember(verses, bookmarkedVerseNumber, selectedVerseNumber, fontSize, textColor) {
+    val annotatedString = remember(verses, bookmarkedVerseNumber, selectedVerseNumber, playingVerseNumber, fontSize, textColor) {
         buildAnnotatedString {
             for (verse in verses) {
                 val isBookmarked = verse.verseNumber == bookmarkedVerseNumber
                 val isSelected = verse.verseNumber == selectedVerseNumber
+                val isPlaying = verse.verseNumber == playingVerseNumber
                 val start = length
 
-                if (isSelected) {
+                if (isPlaying) {
+                    pushStyle(
+                        SpanStyle(
+                            background = EmeraldDeep.copy(alpha = 0.28f),
+                            fontWeight = FontWeight.Bold,
+                            color = GoldBright
+                        )
+                    )
+                } else if (isSelected) {
                     pushStyle(
                         SpanStyle(
                             background = EmeraldMedium.copy(alpha = 0.32f),
@@ -942,22 +1066,24 @@ fun ContinuousMushafFlow(
                 append(verse.textUthmani)
                 append(" ")
 
-                // End of verse bracket glyph: ﴿١﴾ with golden bookmark badge if bookmarked
+                // رمز نهاية الآية برقم عربي أصيل مع تمييز الصوت أو موضع الحفظ
                 pushStyle(
                     SpanStyle(
-                        color = if (isBookmarked) GoldBright else (if (isSelected) EmeraldDeep else GoldChampagne),
+                        color = if (isPlaying) GoldBright else if (isBookmarked) GoldBright else (if (isSelected) EmeraldDeep else GoldChampagne),
                         fontWeight = FontWeight.Bold,
                         fontSize = (fontSize * 0.95f).sp
                     )
                 )
-                if (isBookmarked) {
-                    append("﴿${verse.verseNumber} 🔖﴾")
+                if (isPlaying) {
+                    append("﴿${toArabicDigits(verse.verseNumber)} 🔊﴾")
+                } else if (isBookmarked) {
+                    append("﴿${toArabicDigits(verse.verseNumber)} 🔖﴾")
                 } else {
-                    append("﴿${verse.verseNumber}﴾")
+                    append("﴿${toArabicDigits(verse.verseNumber)}﴾")
                 }
                 pop()
 
-                if (isSelected || isBookmarked) {
+                if (isPlaying || isSelected || isBookmarked) {
                     pop()
                 }
 
@@ -1001,6 +1127,7 @@ private fun VerseCardItem(
     verse: Verse,
     isBookmarked: Boolean,
     isSelected: Boolean,
+    isPlaying: Boolean = false,
     fontSize: Float,
     lineSpacingMultiplier: Float,
     textColor: Color,
@@ -1011,14 +1138,15 @@ private fun VerseCardItem(
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) EmeraldLight.copy(alpha = 0.6f)
+            containerColor = if (isPlaying) EmeraldDeep.copy(alpha = 0.18f)
+            else if (isSelected) EmeraldLight.copy(alpha = 0.6f)
             else if (isBookmarked) GoldChampagne.copy(alpha = 0.12f)
             else MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 3.dp else 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected || isPlaying) 3.dp else 1.dp),
         border = BorderStroke(
-            if (isSelected || isBookmarked) 1.5.dp else 1.dp,
-            if (isSelected) EmeraldDeep else if (isBookmarked) GoldBright else MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
+            if (isSelected || isPlaying || isBookmarked) 1.5.dp else 1.dp,
+            if (isPlaying) GoldBright else if (isSelected) EmeraldDeep else if (isBookmarked) GoldBright else MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1027,15 +1155,23 @@ private fun VerseCardItem(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(14.dp)
         ) {
-            // Header: موضع الحفظ فقط يظهر عند الحفظ بدون أزرار حفظ غير مرغوبة
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isBookmarked) {
+                if (isPlaying) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = EmeraldDeep
+                    ) {
+                        Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("🔊 جاري التلاوة", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldBright)
+                        }
+                    }
+                } else if (isBookmarked) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = GoldChampagne.copy(alpha = 0.25f),
@@ -1045,19 +1181,9 @@ private fun VerseCardItem(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Bookmark,
-                                contentDescription = null,
-                                tint = GoldBright,
-                                modifier = Modifier.size(15.dp)
-                            )
+                            Icon(Icons.Default.Bookmark, contentDescription = null, tint = GoldBright, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "موضع الحفظ",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = GoldDark
-                            )
+                            Text("موضع الحفظ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldDark)
                         }
                     }
                 } else if (isSelected) {
@@ -1077,25 +1203,23 @@ private fun VerseCardItem(
                     Spacer(modifier = Modifier.width(1.dp))
                 }
 
-                // Tafseer info icon
                 IconButton(
                     onClick = { showTafseer = !showTafseer },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Info,
                         contentDescription = "التفسير",
                         tint = if (showTafseer) GoldChampagne else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Verse text with embedded number glyph ﴿1﴾
             Text(
-                text = "${verse.textUthmani} ﴿${verse.verseNumber}﴾",
+                text = "${verse.textUthmani} ﴿${toArabicDigits(verse.verseNumber)}﴾",
                 fontSize = fontSize.sp,
                 fontWeight = FontWeight.Bold,
                 lineHeight = (fontSize * lineSpacingMultiplier).sp,
@@ -1108,7 +1232,7 @@ private fun VerseCardItem(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp)
+                        .padding(top = 8.dp)
                 ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1124,18 +1248,72 @@ private fun VerseCardItem(
     }
 }
 
+/**
+ * إطار إسلامي زخرفي فاخر لبدايات السور الشريفة
+ */
+@Composable
+fun LuxurySurahHeader(
+    surahName: String,
+    revelationType: String = "",
+    versesCount: Int = 0,
+    pageNumber: Int = 0
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = EmeraldDeep,
+        border = BorderStroke(1.5.dp, GoldBright),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text("۞", color = GoldBright, fontSize = 18.sp)
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "سُورَةُ $surahName",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = GoldChampagne,
+                    fontSize = 19.sp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text("۞", color = GoldBright, fontSize = 18.sp)
+            }
+
+            if (revelationType.isNotBlank() || versesCount > 0) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "$revelationType • ${toArabicDigits(versesCount)} آيات • صفحة ${toArabicDigits(pageNumber)}",
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun BasmalahBanner() {
     Card(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, GoldChampagne.copy(alpha = 0.3f)),
+        border = BorderStroke(1.dp, GoldChampagne.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 14.dp),
+                .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1143,40 +1321,8 @@ private fun BasmalahBanner() {
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = titleColor(),
-                fontSize = 22.sp
+                fontSize = 21.sp
             )
-        }
-    }
-}
-
-@Composable
-private fun LuxurySurahHeader(surahName: String) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = EmeraldDeep,
-        border = BorderStroke(1.2.dp, GoldBright),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp, horizontal = 16.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("۞", color = GoldBright, fontSize = 16.sp)
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = "سورة $surahName",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = GoldChampagne,
-                fontSize = 17.sp
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text("۞", color = GoldBright, fontSize = 16.sp)
         }
     }
 }
