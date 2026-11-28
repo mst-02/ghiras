@@ -8,10 +8,13 @@ sealed class Screen(val route: String, val title: String) {
 
     // Core Services
     object Quran : Screen("quran", "المصحف الشريف")
-    object SurahDetail : Screen("surah_detail/{surahId}", "تلاوة القرآن") {
-        fun createRoute(surahId: Int) = "surah_detail/$surahId"
+    object SurahDetail : Screen("surah_detail/{surahId}?initialVerse={initialVerse}", "تلاوة القرآن") {
+        fun createRoute(surahId: Int, initialVerse: Int = 1) = "surah_detail/$surahId?initialVerse=$initialVerse"
     }
     object Azkar : Screen("azkar", "الأذكار")
+    object DailyWirdAzkar : Screen("daily_wird_azkar/{wirdId}", "ورد الأذكار اليومي") {
+        fun createRoute(wirdId: String = "") = "daily_wird_azkar/$wirdId"
+    }
     object Tasbeeh : Screen("tasbeeh", "السبحة")
     object Qibla : Screen("qibla", "اتجاه القبلة")
 

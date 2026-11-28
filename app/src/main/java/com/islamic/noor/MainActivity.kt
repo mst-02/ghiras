@@ -27,6 +27,7 @@ import com.islamic.noor.data.repository.QuranRepository
 import com.islamic.noor.data.repository.UserRepository
 import com.islamic.noor.domain.model.AppThemeMode
 import com.islamic.noor.ui.azkar.AzkarScreen
+import com.islamic.noor.ui.azkar.DailyWirdAzkarScreen
 import com.islamic.noor.ui.charity.GoodDeedsScreen
 import com.islamic.noor.ui.components.AppTopBar
 import com.islamic.noor.ui.components.ModernAppBottomNav
@@ -116,6 +117,7 @@ fun MainApp() {
         currentRoute == Screen.Profile.route -> "الملف الشخصي والإعدادات"
         currentRoute == Screen.Quran.route -> "المصحف الشريف"
         currentRoute?.startsWith("surah_detail") == true -> "تلاوة القرآن"
+        currentRoute?.startsWith("daily_wird_azkar") == true -> "ورد الأذكار اليومي"
         currentRoute == Screen.Azkar.route -> "الأذكار وحصن المسلم"
         currentRoute == Screen.Qibla.route -> "اتجاه القبلة ومواقيت الصلاة"
         currentRoute == Screen.Tasbeeh.route -> "السبحة"
@@ -134,7 +136,7 @@ fun MainApp() {
 
     Scaffold(
         topBar = {
-            if (currentRoute?.startsWith("surah_detail") != true) {
+            if (currentRoute?.startsWith("surah_detail") != true && currentRoute?.startsWith("daily_wird_azkar") != true) {
                 AppTopBar(
                     title = subCategoryTitle ?: screenTitle,
                     onBackClick = if (!isRootScreen || subCategoryBackAction != null) {
@@ -202,11 +204,35 @@ fun MainApp() {
 
             composable(
                 route = Screen.SurahDetail.route,
-                arguments = listOf(navArgument("surahId") { type = NavType.IntType })
+                arguments = listOf(
+                    navArgument("surahId") { type = NavType.IntType },
+                    navArgument("initialVerse") {
+                        type = NavType.IntType
+                        defaultValue = 1
+                    }
+                )
             ) { backStackEntry ->
                 val surahId = backStackEntry.arguments?.getInt("surahId") ?: 1
+                val initialVerse = backStackEntry.arguments?.getInt("initialVerse") ?: 1
                 SurahDetailScreen(
                     surahId = surahId,
+                    initialVerse = initialVerse,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = Screen.DailyWirdAzkar.route,
+                arguments = listOf(
+                    navArgument("wirdId") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    }
+                )
+            ) { backStackEntry ->
+                val wirdId = backStackEntry.arguments?.getString("wirdId") ?: ""
+                DailyWirdAzkarScreen(
+                    wirdId = wirdId,
                     onBack = { navController.popBackStack() }
                 )
             }

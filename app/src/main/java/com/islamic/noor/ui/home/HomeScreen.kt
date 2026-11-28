@@ -68,6 +68,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.BorderStroke
+import com.islamic.noor.R
+import com.islamic.noor.data.local.WirdManager
+import com.islamic.noor.domain.model.WirdType
 import com.islamic.noor.data.repository.GhirasRepository
 import com.islamic.noor.data.repository.QiblaAndPrayerRepository
 import com.islamic.noor.data.repository.UserRepository
@@ -90,6 +96,12 @@ fun HomeScreen(
     userRepository: UserRepository = remember { UserRepository.instance }
 ) {
     val userProfile by userRepository.userProfile.collectAsState()
+    val context = LocalContext.current
+    val wirdManager = remember { WirdManager.getInstance(context) }
+    val wirdList by wirdManager.wirdList.collectAsState()
+    val activeWirdId by wirdManager.activeWirdId.collectAsState()
+    val activeWird = wirdList.firstOrNull { it.id == activeWirdId } ?: wirdList.firstOrNull()
+
     var isDuaRead by remember { mutableStateOf(false) }
     var isVerseFlipped by remember { mutableStateOf(false) }
     var isHadithFlipped by remember { mutableStateOf(false) }
@@ -115,7 +127,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. كارت "اذهب لوردك اليومي" في أعلى الصفحة الرئيسية
+        // 1. كارت "وردك اليومي" في أعلى الصفحة الرئيسية
         item(key = "daily_wird_card") {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -149,13 +161,13 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "وردك اليومي المبارك",
+                                    text = "وردك اليومي",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = titleColor()
                                 )
                                 Text(
-                                    text = userProfile.dailyWirdTitle.ifBlank { "لم تحدد ورداً بعد — اضغط للتحديد" },
+                                    text = activeWird?.title ?: "لم تحدد ورداً بعد — اضغط للتحديد",
                                     fontSize = 11.sp,
                                     color = GoldDark,
                                     fontWeight = FontWeight.SemiBold
@@ -163,20 +175,20 @@ fun HomeScreen(
                             }
                         }
 
-                        // زر تعديل الورد
+                        // زر تعديل وإدارة الأوراد (أيقونة القلم والكراسة الحديثة)
                         Surface(
                             shape = CircleShape,
                             color = GoldChampagne.copy(alpha = 0.2f),
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clickable { showWirdConfigDialog = true }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = "تعديل الورد",
+                                    painter = painterResource(id = R.drawable.ic_modern_note_pen),
+                                    contentDescription = "إدارة وردك اليومي",
                                     tint = GoldBright,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -192,11 +204,19 @@ fun HomeScreen(
                         // زر اذهب لوردك اليومي
                         Button(
                             onClick = {
-                                if (userProfile.dailyWirdTitle.isBlank()) {
+                                if (activeWird == null) {
                                     showWirdConfigDialog = true
                                 } else {
-                                    val sId = userProfile.dailyWirdSurahId.coerceAtLeast(1)
-                                    onNavigate("surah_detail/$sId")
+                                    when (activeWird.type) {
+                                        WirdType.AZKAR -> {
+                                            onNavigate("daily_wird_azkar/${activeWird.id}")
+                                        }
+                                        WirdType.QURAN_SURAH, WirdType.QURAN_JUZ -> {
+                                            val sId = activeWird.surahId.coerceAtLeast(1)
+                                            val sAyah = activeWird.startAyah.coerceAtLeast(1)
+                                            onNavigate("surah_detail/$sId?initialVerse=$sAyah")
+                                        }
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldDeep),
@@ -213,29 +233,25 @@ fun HomeScreen(
                             }
                         }
 
-                        // زر تبديل تم الإنجاز
+                        // زر علامة الصح فقط على الشمال (باهتة وتتحول للأخضر عند النقر)
+                        val isDone = activeWird?.isDone == true
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (userProfile.isDailyWirdDone) EmeraldLight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, if (userProfile.isDailyWirdDone) Color(0xFF2E7D32) else GoldChampagne.copy(alpha = 0.4f)),
+                            shape = CircleShape,
+                            color = if (isDone) Color(0xFF2E7D32) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(1.2.dp, if (isDone) Color(0xFF2E7D32) else GoldChampagne.copy(alpha = 0.4f)),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { userRepository.toggleDailyWirdDone() }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    activeWird?.let { wirdManager.toggleWirdDone(it.id) }
+                                }
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = if (userProfile.isDailyWirdDone) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (userProfile.isDailyWirdDone) "تم الإنجاز ✨" else "إتمام",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (userProfile.isDailyWirdDone) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "تم الإنجاز",
+                                    tint = if (isDone) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -591,92 +607,11 @@ fun HomeScreen(
         )
     }
 
-    // نافذة تحديد وتخصيص الورد اليومي
+    // نافذة إدارة وتخصيص الورد اليومي الشامل (قرآن وأذكار)
     if (showWirdConfigDialog) {
-        val wirdPresets = listOf(
-            Triple("سورة البقرة (الصفحات ١-٤)", 2, "تلاوة وحفظ بدايات سورة البقرة"),
-            Triple("سورة الكهف كاملة", 18, "نور ما بين الجمعتين وبركة الأسبوع"),
-            Triple("سورة يس والواقعة", 36, "قلب القرآن وجلب الرزق والسكينة"),
-            Triple("سورة الملك (المنجية من عذاب القبر)", 67, "قراءة يومية قبل النوم للحفظ والشفاعة"),
-            Triple("جزء عمّ (الجزء ٣٠)", 78, "قصار السور والتدبر السريع"),
-            Triple("أذكار الصباح والمساء والاستغفار", 1, "تحصين النفس بالأوراد النبوية المباركة")
-        )
-
-        AlertDialog(
-            onDismissRequest = { showWirdConfigDialog = false },
-            shape = RoundedCornerShape(22.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Mosque, contentDescription = null, tint = GoldBright, modifier = Modifier.size(24.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "تحديد وردك اليومي المبارك",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        color = titleColor()
-                    )
-                }
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "اختر وردك اليومي ليظهر في واجهتك وتصل إليه بضغطة زر واحدة كل يوم:",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                        lineHeight = 18.sp
-                    )
-
-                    wirdPresets.forEach { (title, surahId, desc) ->
-                        val isSelected = userProfile.dailyWirdTitle == title
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) EmeraldLight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldBright else Color.Transparent),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    userRepository.setDailyWird(title, surahId)
-                                    showWirdConfigDialog = false
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = title,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = if (isSelected) EmeraldDeep else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = desc,
-                                        fontSize = 10.sp,
-                                        color = if (isSelected) EmeraldDeep.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldDeep, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showWirdConfigDialog = false }) {
-                    Text("إغلاق", color = titleColor(), fontWeight = FontWeight.Bold)
-                }
-            }
+        WirdManagementDialog(
+            wirdManager = wirdManager,
+            onDismiss = { showWirdConfigDialog = false }
         )
     }
 }

@@ -194,6 +194,7 @@ val ClientApprovedReciters = listOf(
 @Composable
 fun SurahDetailScreen(
     surahId: Int,
+    initialVerse: Int = 1,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     repository: QuranRepository = remember { QuranRepository() },
@@ -228,32 +229,39 @@ fun SurahDetailScreen(
     val audioPlayer = remember { QuranAudioPlayer(context) }
     var selectedReciter by remember { mutableStateOf(ClientApprovedReciters[0]) }
     var isPlaying by remember { mutableStateOf(false) }
+    var isSingleAyahMode by remember { mutableStateOf(false) }
     var currentPlayingVerse by remember { mutableStateOf<Int?>(null) }
     var showRecitersDialog by remember { mutableStateOf(false) }
 
     // إعداد مستمع انتهاء تلاوة الآية للانتقال للآية التالية تلقائياً
     DisposableEffect(Unit) {
         audioPlayer.onCompletion = {
-            val next = (currentPlayingVerse ?: 1) + 1
-            val maxAyahs = currentSurah.versesCount
-            if (next <= maxAyahs) {
-                currentPlayingVerse = next
-                selectedVerseNum = next
-                audioPlayer.playAyah(currentSurahId, next)
+            if (isSingleAyahMode) {
+                isPlaying = false
+                isSingleAyahMode = false
             } else {
-                if (currentSurahId < 114) {
-                    currentSurahId++
-                    currentPlayingVerse = 1
-                    selectedVerseNum = 1
-                    audioPlayer.playAyah(currentSurahId, 1)
+                val next = (currentPlayingVerse ?: 1) + 1
+                val maxAyahs = currentSurah.versesCount
+                if (next <= maxAyahs) {
+                    currentPlayingVerse = next
+                    selectedVerseNum = next
+                    audioPlayer.playAyah(currentSurahId, next)
                 } else {
-                    isPlaying = false
-                    currentPlayingVerse = null
+                    if (currentSurahId < 114) {
+                        currentSurahId++
+                        currentPlayingVerse = 1
+                        selectedVerseNum = 1
+                        audioPlayer.playAyah(currentSurahId, 1)
+                    } else {
+                        isPlaying = false
+                        currentPlayingVerse = null
+                    }
                 }
             }
         }
         audioPlayer.onError = { msg ->
             isPlaying = false
+            isSingleAyahMode = false
             currentPlayingVerse = null
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
@@ -268,14 +276,16 @@ fun SurahDetailScreen(
             audioPlayer.pause()
             isPlaying = false
         } else {
-            val startAyah = selectedVerseNum ?: currentPlayingVerse ?: 1
+            isSingleAyahMode = false
+            val targetSurah = currentSurahId
+            val startAyah = if (selectedVerseNum != null) selectedVerseNum!! else 1
             currentPlayingVerse = startAyah
             selectedVerseNum = startAyah
             isPlaying = true
-            audioPlayer.playAyah(currentSurahId, startAyah)
+            audioPlayer.playAyah(targetSurah, startAyah)
             Toast.makeText(
                 context,
-                "جاري تلاوة الآية ${toArabicDigits(startAyah)} بصوت ${selectedReciter.name}...",
+                "جاري تلاوة سورة ${currentSurah.nameArabic} من الآية ${toArabicDigits(startAyah)} بصوت ${selectedReciter.name}...",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -302,6 +312,14 @@ fun SurahDetailScreen(
     val verticalListState = rememberLazyListState(
         initialFirstVisibleItemIndex = (surahId - 1).coerceIn(0, 113)
     )
+
+    LaunchedEffect(initialVerse) {
+        if (initialVerse > 1) {
+            selectedVerseNum = initialVerse
+            val surahIndex = (surahId - 1).coerceIn(0, 113)
+            verticalListState.scrollToItem(surahIndex)
+        }
+    }
 
     // Dynamic Surah detection as user scrolls vertically
     val visibleSurahIndex by remember {
@@ -770,21 +788,40 @@ fun SurahDetailScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // زر الاستماع المباشر للآية
+                        // زر الاستماع / الإيقاف للآية المحددة (يتحول بين Play و Pause)
+                        val isThisVersePlaying = isPlaying && currentPlayingVerse == vNum
                         Button(
                             onClick = {
-                                currentPlayingVerse = vNum
-                                isPlaying = true
-                                audioPlayer.playAyah(currentSurahId, vNum)
-                                Toast.makeText(context, "جاري تلاوة الآية ${toArabicDigits(vNum)} بصوت الشيخ الحصري...", Toast.LENGTH_SHORT).show()
+                                if (isThisVersePlaying) {
+                                    audioPlayer.pause()
+                                    isPlaying = false
+                                } else {
+                                    isSingleAyahMode = true
+                                    currentPlayingVerse = vNum
+                                    isPlaying = true
+                                    audioPlayer.playAyah(currentSurahId, vNum)
+                                    Toast.makeText(context, "جاري تلاوة الآية ${toArabicDigits(vNum)} بصوت الشيخ الحصري...", Toast.LENGTH_SHORT).show()
+                                }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldDeep),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isThisVersePlaying) GoldChampagne else EmeraldDeep
+                            ),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = GoldBright, modifier = Modifier.size(15.dp))
+                            Icon(
+                                imageVector = if (isThisVersePlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isThisVersePlaying) "إيقاف" else "استماع",
+                                tint = if (isThisVersePlaying) EmeraldDeep else GoldBright,
+                                modifier = Modifier.size(15.dp)
+                            )
                             Spacer(modifier = Modifier.width(3.dp))
-                            Text("استماع", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text(
+                                text = if (isThisVersePlaying) "إيقاف" else "استماع",
+                                color = if (isThisVersePlaying) EmeraldDeep else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
                         }
 
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1066,7 +1103,7 @@ fun ContinuousMushafFlow(
                 append(verse.textUthmani)
                 append(" ")
 
-                // رمز نهاية الآية برقم عربي أصيل مع تمييز الصوت أو موضع الحفظ
+                // رمز نهاية الآية برقم عربي أصيل
                 pushStyle(
                     SpanStyle(
                         color = if (isPlaying) GoldBright else if (isBookmarked) GoldBright else (if (isSelected) EmeraldDeep else GoldChampagne),
@@ -1074,13 +1111,7 @@ fun ContinuousMushafFlow(
                         fontSize = (fontSize * 0.95f).sp
                     )
                 )
-                if (isPlaying) {
-                    append("﴿${toArabicDigits(verse.verseNumber)} 🔊﴾")
-                } else if (isBookmarked) {
-                    append("﴿${toArabicDigits(verse.verseNumber)} 🔖﴾")
-                } else {
-                    append("﴿${toArabicDigits(verse.verseNumber)}﴾")
-                }
+                append("﴿${toArabicDigits(verse.verseNumber)}﴾")
                 pop()
 
                 if (isPlaying || isSelected || isBookmarked) {
@@ -1168,7 +1199,7 @@ private fun VerseCardItem(
                         color = EmeraldDeep
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("🔊 جاري التلاوة", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldBright)
+                            Text("جاري التلاوة ✨", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldBright)
                         }
                     }
                 } else if (isBookmarked) {
