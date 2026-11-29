@@ -270,22 +270,22 @@ fun SurahDetailScreen(
         }
     }
 
-    // تشغيل / إيقاف التلاوة
+    // تشغيل / إيقاف التلاوة للسورة كاملة من أولها عبر الزر السفلي
     fun togglePlayPause() {
         if (isPlaying) {
             audioPlayer.pause()
             isPlaying = false
         } else {
-            isSingleAyahMode = false
+            isSingleAyahMode = false // وضع تلاوة السورة كاملة متواصلة
             val targetSurah = currentSurahId
-            val startAyah = if (selectedVerseNum != null) selectedVerseNum!! else 1
+            val startAyah = 1 // دائماً يبدأ من بداية السورة (الآية 1) للزر السفلي
             currentPlayingVerse = startAyah
             selectedVerseNum = startAyah
             isPlaying = true
             audioPlayer.playAyah(targetSurah, startAyah)
             Toast.makeText(
                 context,
-                "جاري تلاوة سورة ${currentSurah.nameArabic} من الآية ${toArabicDigits(startAyah)} بصوت ${selectedReciter.name}...",
+                "جاري تلاوة سورة ${currentSurah.nameArabic} كاملة من أولها بصوت ${selectedReciter.name}...",
                 Toast.LENGTH_SHORT
             ).show()
         }

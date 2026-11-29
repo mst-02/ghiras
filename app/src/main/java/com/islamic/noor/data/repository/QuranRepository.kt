@@ -1,6 +1,7 @@
 package com.islamic.noor.data.repository
 
 import android.content.Context
+import com.islamic.noor.data.util.QuranSearchEngine
 import com.islamic.noor.domain.model.Surah
 import com.islamic.noor.domain.model.Verse
 import kotlinx.coroutines.Dispatchers
@@ -61,15 +62,13 @@ class QuranRepository(private val context: Context? = null) {
         return loadVersesForPageFromAssets(targetContext, pageNumber)
     }
 
-    // بحث دقيق وشامل في نصوص كافة آيات القرآن الكريم مع تطبيع الرسم العثماني
+    // بحث دقيق وشامل في نصوص كافة آيات القرآن الكريم مع تطبيع الرسم العثماني الذكي
     fun searchVerses(query: String): Flow<List<VerseSearchResult>> = flow {
         if (query.isBlank()) {
             emit(emptyList())
             return@flow
         }
         val cleanQuery = query.trim()
-        val normQuery = normalizeUthmani(cleanQuery)
-        val skeletonQuery = normQuery.replace("ا", "")
         val results = mutableListOf<VerseSearchResult>()
         val targetContext = context ?: appContext
 
@@ -78,10 +77,7 @@ class QuranRepository(private val context: Context? = null) {
             for (surah in allSurahs) {
                 val verses = loadVersesFromAssets(targetContext, surah.id)
                 for (verse in verses) {
-                    val normVerse = normalizeUthmani(verse.textUthmani)
-                    if (normVerse.contains(normQuery) ||
-                        (skeletonQuery.length >= 3 && normVerse.replace("ا", "").contains(skeletonQuery))
-                    ) {
+                    if (QuranSearchEngine.matchesVerse(verse.textUthmani, cleanQuery)) {
                         results.add(
                             VerseSearchResult(
                                 surahId = surah.id,
@@ -91,10 +87,10 @@ class QuranRepository(private val context: Context? = null) {
                                 tafseerShort = verse.tafseerShort
                             )
                         )
-                        if (results.size >= 50) break
+                        if (results.size >= 60) break
                     }
                 }
-                if (results.size >= 50) break
+                if (results.size >= 60) break
             }
         }
         emit(results)
@@ -104,49 +100,28 @@ class QuranRepository(private val context: Context? = null) {
         val text = spoken.trim()
         if (text.isBlank()) return QuranVoiceMatch.NoMatch
 
-        // 1. Check Surah names
-        var cleanSurahName = text
-        if (cleanSurahName.startsWith("سورة ")) {
-            cleanSurahName = cleanSurahName.removePrefix("سورة ").trim()
-        } else if (cleanSurahName.startsWith("سوره ")) {
-            cleanSurahName = cleanSurahName.removePrefix("سوره ").trim()
-        }
-        val normalizedSpoken = normalizeUthmani(cleanSurahName)
-
-        for (s in SURAH_LIST) {
-            val sNorm = normalizeUthmani(s.nameArabic)
-            if (sNorm == normalizedSpoken ||
-                sNorm == normalizedSpoken.removePrefix("ال") ||
-                normalizedSpoken == sNorm.removePrefix("ال") ||
-                s.nameArabic.equals(cleanSurahName, ignoreCase = true)
-            ) {
-                return QuranVoiceMatch.SurahMatch(s)
-            }
+        // 1. فحص أسماء السور والأسماء الشائعة والبدائل (مثل آل عمران، قل هو الله أحد، تبارك، عمّ)
+        val surahMatch = QuranSearchEngine.findSurah(text, SURAH_LIST)
+        if (surahMatch != null) {
+            return QuranVoiceMatch.SurahMatch(surahMatch)
         }
 
-        // 2. Check Quran Verses with Deep Uthmani Normalization
-        val cleanSearch = normalizeUthmani(text)
-        val skeletonSearch = cleanSearch.replace("ا", "")
-        if (cleanSearch.length >= 3) {
-            val targetContext = context.applicationContext
-            for (surah in SURAH_LIST) {
-                val verses = loadVersesFromAssets(targetContext, surah.id)
-                for (verse in verses) {
-                    val normVerse = normalizeUthmani(verse.textUthmani)
-                    if (normVerse.contains(cleanSearch) ||
-                        (skeletonSearch.length >= 4 && normVerse.replace("ا", "").contains(skeletonSearch))
-                    ) {
-                        return QuranVoiceMatch.AyahMatch(
-                            VerseSearchResult(
-                                surahId = surah.id,
-                                surahName = surah.nameArabic,
-                                verseNumber = verse.verseNumber,
-                                textUthmani = verse.textUthmani,
-                                tafseerShort = verse.tafseerShort
-                            ),
-                            spokenText = text
-                        )
-                    }
+        // 2. فحص وتدقيق الآيات الكريمة مع معالجة الألفات المحذوفة في الرسم العثماني
+        val targetContext = context.applicationContext
+        for (surah in SURAH_LIST) {
+            val verses = loadVersesFromAssets(targetContext, surah.id)
+            for (verse in verses) {
+                if (QuranSearchEngine.matchesVerse(verse.textUthmani, text)) {
+                    return QuranVoiceMatch.AyahMatch(
+                        VerseSearchResult(
+                            surahId = surah.id,
+                            surahName = surah.nameArabic,
+                            verseNumber = verse.verseNumber,
+                            textUthmani = verse.textUthmani,
+                            tafseerShort = verse.tafseerShort
+                        ),
+                        spokenText = text
+                    )
                 }
             }
         }
@@ -231,38 +206,9 @@ class QuranRepository(private val context: Context? = null) {
          * يحول الألف الخنجرية (\u0670) لألف حقيقية (مثل السمٰوٰت -> السماوات)
          * ويطابق الصلاة (الصلوٰة) والزكاة والرحمن وإبراهيم وإسماعيل وجميع الحروف
          */
-        fun normalizeUthmani(text: String): String {
-            var s = text
-            // Replace Dagger Alif (\u0670) with normal Alif
-            s = s.replace("\u0670", "ا")
-            // Small Waw and Small Yaa
-            s = s.replace("\u06E5", "و")
-            s = s.replace("\u06E6", "ي")
-            // Alif over Waw in words like الصلوة / الزكوة / الحيوة
-            s = s.replace("و\u0670", "ا")
-            s = s.replace("وا۟", "ا")
-            // Strip Tashkeel & Stop Marks
-            s = s.replace(Regex("[\u064B-\u065F\u06D6-\u06ED]"), "")
-            // Normalize Alefs
-            s = s.replace("أ", "ا")
-                .replace("إ", "ا")
-                .replace("آ", "ا")
-                .replace("ٱ", "ا")
-            // Normalize Taa Marbuta
-            s = s.replace("ة", "ه")
-            // Normalize Yaa
-            s = s.replace("ى", "ي")
-            // Normalize Hamzas
-            s = s.replace("ؤ", "ء")
-                .replace("ئ", "ء")
-            // Remove Tatweel
-            s = s.replace("ـ", "")
-            // Collapse repeated Alifs
-            s = s.replace("اا", "ا")
-            return s.trim()
-        }
+        fun normalizeUthmani(text: String): String = QuranSearchEngine.normalizeArabic(text)
 
-        private fun cleanArabic(text: String): String = normalizeUthmani(text)
+        private fun cleanArabic(text: String): String = QuranSearchEngine.normalizeArabic(text)
 
         private fun loadVersesFromAssets(ctx: Context, surahId: Int): List<Verse> {
             synchronized(surahCache) {

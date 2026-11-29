@@ -8,6 +8,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.widget.Toast
+import com.islamic.noor.data.util.QuranSearchEngine
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -147,6 +148,8 @@ fun QuranScreen(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true) // تفضيل المعالجة أوفلاين بدون إنترنت إن توفرت في الجهاز
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5) // فحص وتدقيق أهم 5 احتمالات منطوقة
         }
 
         speechRecognizer.setRecognitionListener(object : RecognitionListener {
@@ -169,22 +172,39 @@ fun QuranScreen(
             override fun onResults(results: Bundle?) {
                 isListening = false
                 showVoiceOverlay = false
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val spoken = matches?.firstOrNull()?.trim()
+                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
 
-                if (!spoken.isNullOrBlank()) {
-                    val matchResult = repository.matchVoiceQueryToQuran(spoken, context)
-                    when (matchResult) {
+                if (matches.isNotEmpty()) {
+                    var bestMatch: QuranVoiceMatch = QuranVoiceMatch.NoMatch
+                    var matchedCandidate = ""
+
+                    // فحص كافة الاحتمالات الصوتية للوصول للمطابقة القرآنية الأكيدة
+                    for (candidate in matches) {
+                        val res = repository.matchVoiceQueryToQuran(candidate, context)
+                        if (res !is QuranVoiceMatch.NoMatch) {
+                            bestMatch = res
+                            matchedCandidate = candidate
+                            break
+                        }
+                    }
+
+                    when (bestMatch) {
                         is QuranVoiceMatch.SurahMatch -> {
-                            searchQuery = matchResult.surah.nameArabic
-                            Toast.makeText(context, "✨ تم التعرف على: سورة ${matchResult.surah.nameArabic}", Toast.LENGTH_SHORT).show()
+                            searchQuery = bestMatch.surah.nameArabic
+                            Toast.makeText(context, "✨ تم التعرف على: سورة ${bestMatch.surah.nameArabic}", Toast.LENGTH_SHORT).show()
                         }
                         is QuranVoiceMatch.AyahMatch -> {
-                            searchQuery = matchResult.spokenText
-                            Toast.makeText(context, "✨ تم العثور على الآية في سورة ${matchResult.verse.surahName}", Toast.LENGTH_SHORT).show()
+                            searchQuery = matchedCandidate.ifBlank { bestMatch.spokenText }
+                            Toast.makeText(context, "✨ تم العثور على الآية في سورة ${bestMatch.verse.surahName}", Toast.LENGTH_SHORT).show()
                         }
                         is QuranVoiceMatch.NoMatch -> {
-                            Toast.makeText(context, "⚠️ لم يتم العثور على سورة أو آية مطابقة. يرجى نطق اسم السورة أو مقطع من الآية بدقة.", Toast.LENGTH_LONG).show()
+                            val fallback = matches.firstOrNull()?.trim() ?: ""
+                            if (fallback.isNotBlank()) {
+                                searchQuery = fallback
+                                Toast.makeText(context, "جاري البحث في الآيات عن: \"$fallback\"", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "⚠️ لم يتم العثور على سورة أو آية مطابقة. يرجى تكرار النطق بدقة.", Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
                 } else {
@@ -219,10 +239,18 @@ fun QuranScreen(
 
     val filteredSurahs = remember(searchQuery, surahs) {
         if (searchQuery.isBlank()) surahs
-        else surahs.filter {
-            it.nameArabic.contains(searchQuery.trim()) ||
-            it.nameEnglish.contains(searchQuery.trim(), ignoreCase = true) ||
-            it.id.toString() == searchQuery.trim()
+        else {
+            val matchedSurah = QuranSearchEngine.findSurah(searchQuery, surahs)
+            if (matchedSurah != null) {
+                listOf(matchedSurah) + surahs.filter { it.id != matchedSurah.id && QuranSearchEngine.normalizeArabic(it.nameArabic).contains(QuranSearchEngine.normalizeArabic(searchQuery)) }
+            } else {
+                val cleanQ = QuranSearchEngine.normalizeArabic(searchQuery)
+                surahs.filter {
+                    QuranSearchEngine.normalizeArabic(it.nameArabic).contains(cleanQ) ||
+                    it.nameEnglish.contains(searchQuery.trim(), ignoreCase = true) ||
+                    it.id.toString() == searchQuery.trim()
+                }
+            }
         }
     }
 
